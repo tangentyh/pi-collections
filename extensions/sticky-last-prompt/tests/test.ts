@@ -109,7 +109,9 @@ async function runTests(
 	const spacer = lines(5, "pad");
 	const fillerA = lines(30, "filler-a");
 	const tail = lines(25, "tail");
-	const msgA = new UserMessageComponent("first question");
+	const msgA = new UserMessageComponent(
+		`first question ${"detalle adicional ".repeat(20)}`,
+	);
 	const msgB = new UserMessageComponent("second question");
 	const document_ = new Container();
 	document_.addChild(spacer);
@@ -256,11 +258,45 @@ async function runTests(
 		"fully scrolled-past message gets pinned",
 	);
 	assert.doesNotMatch(barText(), /second question/);
-	screen.handleViewportInput("\x1b[<0;11;1M"); // left press at x=10, y=0 (bar row)
+	const visibleBar = findBar();
+	assert.ok(visibleBar, "visible pin component is present");
+	assert.equal(
+		visibleBar.renderedRows,
+		3,
+		"visible pin reserves a framed prompt and one row on each side",
+	);
+	const visibleBarRows = visibleBar.render(innerWidth).map(stripAnsi);
+	assert.equal(visibleBarRows.length, 3, "pin renders a complete frame");
+	const frameTitle = " Previous user prompt ";
+	assert.equal(
+		visibleBarRows[0],
+		`╭─${frameTitle}${"─".repeat(innerWidth - 3 - frameTitle.length)}╮`,
+	);
+	assert.equal(visibleBarRows[2], `╰${"─".repeat(innerWidth - 2)}╯`);
+	assert.match(visibleBarRows[1], /^│.*\[▼\]│$/);
+	const toggleColumn = visibleBarRows[1].indexOf("[▼]");
+	assert.ok(toggleColumn >= 0, "expand button is rendered in the right margin");
+	screen.handleViewportInput(`\x1b[<0;${toggleColumn + 1};2M`);
+	assert.match(
+		stripAnsi(visibleBar.render(innerWidth).join("")),
+		/\[▲\]/,
+		"clicking the margin button expands the pin",
+	);
+	assert.ok(
+		visibleBar.renderedRows > 3,
+		"expanded pin wraps the full prompt across additional rows",
+	);
+	screen.handleViewportInput(`\x1b[<0;${toggleColumn + 1};2M`);
+	assert.match(
+		stripAnsi(visibleBar.render(innerWidth).join("")),
+		/\[▼\]/,
+		"clicking the margin button collapses the pin again",
+	);
+	screen.handleViewportInput("\x1b[<0;11;2M"); // left press on prompt row
 	assert.equal(
 		scrollView.scrollTop,
-		Math.max(0, startA - 1),
-		"bar click lands the shown message below the bar",
+		Math.max(0, startA - 3),
+		"prompt click lands the shown message below the three-row frame",
 	);
 
 	scrollTo(scrollView, startB + 1);
@@ -289,11 +325,11 @@ async function runTests(
 		"bottom of transcript pins the latest message",
 	);
 
-	screen.handleViewportInput("\x1b[<0;11;1M"); // click → jump to msgB - 1
+	screen.handleViewportInput("\x1b[<0;11;2M"); // click the prompt row
 	assert.equal(
 		scrollView.scrollTop,
-		Math.max(0, startB - 1),
-		"click at bottom jumps to the latest message",
+		Math.max(0, startB - 3),
+		"click at bottom jumps to the latest message below both pin rows",
 	);
 
 	scrollTo(scrollView, startB);
@@ -571,10 +607,10 @@ async function runTests(
 			/resumed question three/,
 			"bottom pins the latest message",
 		);
-		resumeScreen.handleViewportInput("\x1b[<0;11;1M"); // click bar at bottom
+		resumeScreen.handleViewportInput("\x1b[<0;11;2M"); // click bar at bottom
 		assert.equal(
 			resumeView.scrollTop,
-			Math.max(0, startThree - 1),
+			Math.max(0, startThree - 3),
 			"click after resume jumps to the pinned message",
 		);
 		resumeScrollTo(0);
@@ -696,10 +732,10 @@ async function runTests(
 			/plain question after skill/,
 			"bottom pins the latest plain prompt",
 		);
-		skillScreen.handleViewportInput("\x1b[<0;11;1M");
+		skillScreen.handleViewportInput("\x1b[<0;11;2M");
 		assert.equal(
 			skillView.scrollTop,
-			Math.max(0, startAfter - 1),
+			Math.max(0, startAfter - 3),
 			"click jumps to the plain prompt below the skill block",
 		);
 
@@ -716,10 +752,10 @@ async function runTests(
 			/plain question/,
 			"skill pin doesn't leak the later prompt",
 		);
-		skillScreen.handleViewportInput("\x1b[<0;11;1M"); // left press on the bar row
+		skillScreen.handleViewportInput("\x1b[<0;11;2M"); // left press on the prompt row
 		assert.equal(
 			skillView.scrollTop,
-			Math.max(0, startSkill - 1),
+			Math.max(0, startSkill - 3),
 			"click on a pinned skill jumps back to it",
 		);
 
@@ -828,10 +864,10 @@ async function runTests(
 		);
 		(
 			nestedTui as unknown as { handleViewportInput(data: string): unknown }
-		).handleViewportInput("\x1b[<0;11;1M");
+		).handleViewportInput("\x1b[<0;11;2M");
 		assert.equal(
 			nestedView.scrollTop,
-			Math.max(0, startNestedB - 1),
+			Math.max(0, startNestedB - 3),
 			"click jumps to the nested prompt, offsets included",
 		);
 
@@ -944,10 +980,10 @@ async function runTests(
 		);
 		(
 			opaqueTui as unknown as { handleViewportInput(data: string): unknown }
-		).handleViewportInput("\x1b[<0;11;1M");
+		).handleViewportInput("\x1b[<0;11;2M");
 		assert.equal(
 			opaqueView.scrollTop,
-			Math.max(0, startSibling - 1),
+			Math.max(0, startSibling - 3),
 			"the sibling's offset includes the block's own banner row",
 		);
 
@@ -1057,10 +1093,10 @@ async function runTests(
 			);
 			(
 				sharedTui as unknown as { handleViewportInput(data: string): unknown }
-			).handleViewportInput("\x1b[<0;11;1M");
+			).handleViewportInput("\x1b[<0;11;2M");
 			assert.equal(
 				sharedView.scrollTop,
-				Math.max(0, startSharedSibling - 1),
+				Math.max(0, startSharedSibling - 3),
 				"click lands the sibling prompt below the bar",
 			);
 

@@ -3,8 +3,9 @@
  * the top of pi's fullscreen TUI; click the pinned bar to jump to it.
  *
  * Behavior:
- *   - A one-line bar pins to the very top of the screen showing the latest
- *     prompt that has scrolled completely above the viewport's top edge —
+ *   - A framed bar pins to the very top of the screen, showing the latest
+ *     prompt with a margin button that expands it to its full wrapped text. The
+ *     prompt must have scrolled completely above the viewport's top edge -
  *     the newest message with not a single row left on screen, so the
  *     pinned jump always targets something invisible. While that newest
  *     above-the-edge message still has rows on screen the bar hides rather
@@ -55,6 +56,7 @@ import {
 	type TUI,
 	truncateToWidth,
 	visibleWidth,
+	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 
 // ═══════════════════════════════════════════════════════════════
@@ -240,13 +242,18 @@ const EMPTY_COMPONENT: Component = {
 };
 
 // ═══════════════════════════════════════════════════════════════
-// Pin bar — one full-width line pinned to the top of the screen
+// Pin bar - framed prompt with a collapsible full-text view
 // ═══════════════════════════════════════════════════════════════
 
 class PinBar implements Component {
-	/** Rows currently painted by the bar — the click hit-test height. */
+	/** Rows currently painted by the bar - the click hit-test height. */
 	renderedRows = 0;
 	private theme: Theme | undefined;
+	private expanded = false;
+	private lastText = "";
+	private toggleColumn = -1;
+	private promptStartRow = -1;
+	private promptEndRow = -1;
 
 	constructor(private readonly getText: () => string) {}
 
@@ -257,6 +264,27 @@ class PinBar implements Component {
 	reset(): void {
 		this.theme = undefined;
 		this.renderedRows = 0;
+		this.expanded = false;
+		this.lastText = "";
+		this.toggleColumn = -1;
+		this.promptStartRow = -1;
+		this.promptEndRow = -1;
+	}
+
+	isToggleHit(x: number, y: number): boolean {
+		return (
+			y === this.promptStartRow &&
+			x >= this.toggleColumn &&
+			x < this.toggleColumn + 3
+		);
+	}
+
+	isPromptHit(y: number): boolean {
+		return y >= this.promptStartRow && y < this.promptEndRow;
+	}
+
+	toggleExpanded(): void {
+		this.expanded = !this.expanded;
 	}
 
 	render(width: number): string[] {
@@ -264,12 +292,78 @@ class PinBar implements Component {
 		const text = this.getText();
 		if (!theme || !text) {
 			this.renderedRows = 0;
+			this.toggleColumn = -1;
+			this.promptStartRow = -1;
+			this.promptEndRow = -1;
 			return [];
 		}
-		const label = truncateToWidth(text, Math.max(0, width - 4), "…");
-		const line = ` ${theme.fg("accent", PIN_ICON)} ${theme.fg("text", label)}`;
-		this.renderedRows = 1;
-		return [theme.bg("selectedBg", padToWidth(line, width))];
+		if (text !== this.lastText) {
+			this.expanded = false;
+			this.lastText = text;
+		}
+		if (width < 2) {
+			this.renderedRows = 1;
+			this.toggleColumn = 0;
+			this.promptStartRow = 0;
+			this.promptEndRow = 1;
+			return [theme.bg("userMessageBg", truncateToWidth(text, width, ""))];
+		}
+		if (width < 24) {
+			const innerWidth = width - 2;
+			const compactToggle = this.expanded ? "▲" : "▼";
+			this.toggleColumn = 1;
+			this.promptStartRow = 1;
+			this.promptEndRow = 2;
+			this.renderedRows = 3;
+			return [
+				theme.fg("border", `╭${"─".repeat(innerWidth)}╮`),
+				`${theme.fg("border", "│")}${theme.bg("userMessageBg", theme.fg("border", compactToggle) + " ".repeat(innerWidth - 1))}${theme.fg("border", "│")}`,
+				theme.fg("border", `╰${"─".repeat(innerWidth)}╯`),
+			];
+		}
+
+		const innerWidth = width - 2;
+		const toggle = theme.fg("border", this.expanded ? "[▲]" : "[▼]");
+		const toggleGap = innerWidth >= 4 ? 1 : 0;
+		const toggleWidth = Math.min(3, innerWidth);
+		const contentWidth = Math.max(0, innerWidth - toggleWidth - toggleGap);
+		const promptPrefix = ` ${theme.fg("accent", PIN_ICON)} `;
+		const continuationPrefix = "   ";
+		const labelWidth = Math.max(
+			0,
+			contentWidth - visibleWidth(continuationPrefix),
+		);
+		const rawLines = this.expanded
+			? wrapTextWithAnsi(text, Math.max(1, labelWidth))
+			: [truncateToWidth(text, Math.max(0, labelWidth), "…")];
+		const promptLines = rawLines.map((line, index) => {
+			const prefix = index === 0 ? promptPrefix : continuationPrefix;
+			const label = truncateToWidth(
+				line,
+				Math.max(0, contentWidth - visibleWidth(prefix)),
+				"",
+			);
+			const rowContent = padToWidth(
+				prefix + theme.fg("userMessageText", label),
+				contentWidth,
+			);
+			const rowWithToggle =
+				index === 0
+					? rowContent + " ".repeat(toggleGap) + toggle
+					: rowContent + " ".repeat(toggleWidth + toggleGap);
+			return `${theme.fg("border", "│")}${theme.bg("userMessageBg", rowWithToggle)}${theme.fg("border", "│")}`;
+		});
+		const title = " Previous user prompt ";
+		const titleWidth = visibleWidth(title);
+		const topFillWidth = Math.max(0, innerWidth - 1 - titleWidth);
+		const top = `${theme.fg("border", `╭─${title}${"─".repeat(topFillWidth)}╮`)}`;
+		const bottom = theme.fg("border", `╰${"─".repeat(innerWidth)}╯`);
+		const rows = [top, ...promptLines, bottom];
+		this.toggleColumn = width - 1 - toggleWidth;
+		this.promptStartRow = 1;
+		this.promptEndRow = 1 + promptLines.length;
+		this.renderedRows = rows.length;
+		return rows;
 	}
 
 	invalidate(): void {}
@@ -368,14 +462,19 @@ export default function stickyLastPrompt(pi: ExtensionAPI): void {
 
 	// ─── Click → jump ─────────────────────────────────────────────
 
-	/** Swallow exactly one gesture: a left-button press inside the bar.
-	 *  Motion (bit 32), other buttons, and releases pass through untouched,
-	 *  matching pi's own scrollbar press test. */
+	/** Consume left-button presses on the prompt or its expand/collapse button.
+	 *  The frame itself remains non-capturing. Motion (bit 32), other buttons,
+	 *  and releases pass through untouched, matching pi's scrollbar press test. */
 	function tryConsumeClick(event: MouseEventLike): boolean {
 		if (!overlay || overlay.isHidden()) return false;
 		if (event.release || (event.button & 32) !== 0 || (event.button & 3) !== 0)
 			return false;
-		if (event.y < 0 || event.y >= bar.renderedRows) return false;
+		if (bar.isToggleHit(event.x, event.y)) {
+			bar.toggleExpanded();
+			altScreen?.requestRender();
+			return true;
+		}
+		if (!bar.isPromptHit(event.y)) return false;
 		jumpToPinnedMessage();
 		return true;
 	}

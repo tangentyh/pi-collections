@@ -1,9 +1,9 @@
 # pi-sticky-last-prompt
 
-Pins the most recent user message you have scrolled completely past as a
-one-line bar at the very top of pi's fullscreen TUI. Left-click the bar and
-the transcript scrolls so that message sits right below it — a quick way to
-jump back to what you asked.
+Pins the most recent user message you have scrolled completely past in a framed bar at the very top of pi's fullscreen TUI.
+The bar uses the same background as user messages and labels its top border as `Previous user prompt`.
+It includes a margin button that expands the prompt into wrapped, full-text form.
+Left-click the prompt to scroll the transcript so that message sits right below the frame, providing a quick way to jump back to what you asked.
 
 ## Install
 
@@ -37,17 +37,21 @@ Or add it to the `packages` array in `~/.pi/agent/settings.json`:
   newer prompt is crossing, older fully-hidden prompts do not keep the pin —
   the bar just stays blank until the newer one clears the edge. Text is
   whitespace-collapsed to one line, ellipsized if too long, and themed with
-  your active theme (`accent` icon on a `selectedBg` strip). Skill
+  your active theme (`accent` icon on a `selectedBg` strip). A muted border
+  frames the prompt. The `[▼]` button in the right margin expands the full
+  prompt using wrapped lines; after expansion it becomes `[▲]` to collapse it.
+  Skill
   invocations count as prompts too — pi renders them as collapsible
   `[skill] name` blocks rather than user messages — and are pinned under
   that same `[skill] <name>` label.
-- Left-click anywhere on the bar to scroll the transcript to the message
-  currently shown. The view lands just below the bar, and follow-tail is
+- Left-click the prompt text to scroll the transcript to the message
+  currently shown. The view lands just below the frame, and follow-tail is
   disabled so new output doesn't yank you back — exactly like pi's
   built-in search jump.
 - Everything else keeps stock behavior: mouse wheel, text selection,
   scrollbar, right-click paste, middle click, drags. The extension swallows
-  precisely one gesture — a left-button press inside the bar row.
+  two gestures: a left-button press on the prompt or on its expand/collapse
+  button.
 - On `/reload` or when starting on an existing session, the bar re-derives
   from the rendered transcript — no seeding step; it just tracks wherever
   the viewport opens.
@@ -75,7 +79,8 @@ stops working but nothing else breaks.
   working: the extension reports "no overlay" to pi while its own
   non-capturing bar is the only overlay shown. When another overlay is on top
   (search box, dialogs), stock pi suppression applies.
-- The bar covers the top transcript row while shown.
+- The collapsed frame covers the top three transcript rows; expanding it
+  covers additional rows proportional to the wrapped prompt length.
 - Message offsets are re-measured whenever content height changes (e.g.
   while a response streams in). The walk renders each message component
   individually instead of one chat-block render, so that cost grows with
